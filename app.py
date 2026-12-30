@@ -1,4 +1,4 @@
-import streamlit as st
+﻿import streamlit as st
 import re
 import html
 import urllib.parse
@@ -14,6 +14,7 @@ from pathlib import Path
 import plotly.graph_objects as go
 from pypdf import PdfReader
 from io import BytesIO
+from src.ai_copilot import generate_ai_rewrite_and_cover_letter, generate_interview_questions, evaluate_interview_answer
 from docx import Document as DocxDocument
 
 # Optional local AI engine. Sentence-Transformers runs fully locally after the
@@ -2081,424 +2082,114 @@ if uploaded_file is not None:
 
 analyze_btn = st.button("🔍  Analyze Resume →", type="primary")
 
-# ---------------------------
-# ANALYSIS
-# ---------------------------
+for k in ["analysis_data", "ai_rewrite_output", "mock_questions", "mock_evaluation"]:
+    if k not in st.session_state:
+        st.session_state[k] = None
 
 if analyze_btn:
     if not visitor_name.strip():
-        log_activity("analysis_validation_failed", {"reason":"missing_name"}, user="Anonymous", success=False)
         st.error("Please enter your name before analyzing.")
     elif not uploaded_file:
-        log_activity("analysis_validation_failed", {"reason":"missing_resume"}, user=visitor_name.strip(), success=False)
         st.error("Please upload a resume file first (PDF or Word).")
     elif uploaded_file.size > MAX_UPLOAD_MB * 1024 * 1024:
-        log_activity("analysis_validation_failed", {"reason":"file_too_large", "file_size_bytes":uploaded_file.size}, user=visitor_name.strip(), success=False)
-        st.error(f"File is too large ({uploaded_file.size / (1024*1024):.1f} MB). Please upload a PDF under {MAX_UPLOAD_MB} MB.")
+        st.error(f"File is too large. Please upload a file under {MAX_UPLOAD_MB} MB.")
     else:
-        # Animated analysis workspace: the user can see that the AI is actually
-        # processing the PDF instead of staring at a frozen page.
-        loader = st.empty()
-        def show_analysis_step(step, message):
-            loader.markdown(f"""<div class='analysis-loader'>
-                <div class='ai-orbit'></div>
-                <div class='analysis-pulse'>AI RESUME ENGINE • PROCESSING</div>
-                <div class='analysis-step'>{step}/6 — {html.escape(message)}</div>
-            </div>""", unsafe_allow_html=True)
+        with st.spinner("Analyzing resume with local AI & ATS engine..."):
+            try:
+                text = extract_resume_text(uploaded_file)
+                sections_found = check_sections(text)
+                certifications = detect_certifications(text)
+                contact_info = extract_contact_info(text)
+                skill_analysis = analyze_skills(text)
+                ai_inferred_skills, ai_status = ai_semantic_skill_inference(text, skill_analysis["skills"])
+                combined_skills = list(dict.fromkeys(skill_analysis["skills"] + [x["skill"] for x in ai_inferred_skills]))
+                used_verbs, weak_phrases = analyze_action_verbs(text)
+                has_numbers = has_quantifiable_results(text)
+                word_count = word_count_check(text)
+                keyword_score, matched_kw, missing_kw = keyword_match_score(text, job_description)
+                career_matches = ai_career_matches(text, explicit_skills=combined_skills, top_n=5)
+                if not career_matches:
+                    career_matches = broaden_career_matches(text, skill_analysis["skills"], ai_inferred_skills, top_n=5)
+                overall = compute_overall_score(sections_found, used_verbs, weak_phrases, has_numbers, word_count, keyword_score)
+                quality = compute_resume_quality(sections_found, used_verbs, weak_phrases, has_numbers, word_count)
+                top_career_name = career_matches[0]["category"] if career_matches else "Software / IT Professional"
+                recommendations = generate_recommendations(sections_found, used_verbs, weak_phrases, has_numbers, word_count, keyword_score, top_career=top_career_name)
 
-        try:
-            log_activity("analysis_started", {"file_name": uploaded_file.name, "file_size_bytes": uploaded_file.size}, user=visitor_name.strip())
-            show_analysis_step(1, "Reading every page and reconstructing the resume layout")
-            text = extract_resume_text(uploaded_file)
-            time.sleep(0.25)
-            if not text.strip():
-                st.error("Couldn't extract text from this PDF. Make sure it is a text PDF or OCR it first.")
-                loader.empty()
-                st.stop()
+                st.session_state.analysis_data = {
+                    "visitor_name": visitor_name.strip(), "text": text, "job_description": job_description,
+                    "sections_found": sections_found, "certifications": certifications, "contact_info": contact_info,
+                    "skill_analysis": skill_analysis, "ai_inferred_skills": ai_inferred_skills,
+                    "used_verbs": used_verbs, "weak_phrases": weak_phrases, "has_numbers": has_numbers,
+                    "word_count": word_count, "keyword_score": keyword_score, "matched_kw": matched_kw,
+                    "missing_kw": missing_kw, "career_matches": career_matches, "overall": overall,
+                    "quality": quality, "top_career_name": top_career_name, "recommendations": recommendations
+                }
+                st.session_state.ai_rewrite_output = None
+                st.session_state.mock_questions = None
+                st.session_state.mock_evaluation = None
+                log_usage(visitor_name, overall, quality, keyword_score, word_count, top_career_name)
+            except ValueError as e:
+                st.error(str(e))
 
-            show_analysis_step(2, "Finding contact details, sections, education and certifications")
-            sections_found = check_sections(text)
-            certifications = detect_certifications(text)
-            contact_info = extract_contact_info(text)
-            time.sleep(0.2)
+if st.session_state.analysis_data is not None:
+    d = st.session_state.analysis_data
+    st.markdown("---")
+    tab1, tab2, tab3 = st.tabs(["📊 ATS & Career Analysis", "✨ AI Resume Rewriter & Cover Letter", "🎯 AI Mock Interview"])
 
-            show_analysis_step(3, "Detecting explicit skills across the entire CV")
-            skill_analysis = analyze_skills(text)
-            time.sleep(0.2)
-
-            show_analysis_step(4, "Using local AI to infer skills from projects and experience")
-            ai_inferred_skills, ai_status = ai_semantic_skill_inference(text, skill_analysis["skills"])
-            combined_skills = list(dict.fromkeys(skill_analysis["skills"] + [x["skill"] for x in ai_inferred_skills]))
-            time.sleep(0.25)
-
-            show_analysis_step(5, "Matching your complete skill profile to career paths")
-            used_verbs, weak_phrases = analyze_action_verbs(text)
-            has_numbers = has_quantifiable_results(text)
-            word_count = word_count_check(text)
-            keyword_score, matched_kw, missing_kw = keyword_match_score(text, job_description)
-            career_matches = ai_career_matches(text, explicit_skills=combined_skills, top_n=5)
-            if not career_matches:
-                career_matches = broaden_career_matches(text, skill_analysis["skills"], ai_inferred_skills, top_n=5)
-            time.sleep(0.3)
-
-            show_analysis_step(6, "Finding live jobs that match your detected skills")
-            overall = compute_overall_score(sections_found, used_verbs, weak_phrases,
-                                             has_numbers, word_count, keyword_score)
-            quality = compute_resume_quality(sections_found, used_verbs, weak_phrases,
-                                              has_numbers, word_count)
-            top_career_name = career_matches[0]["category"] if career_matches else None
-        except ValueError as e:
-            loader.empty()
-            st.error(str(e))
-            st.stop()
-        loader.empty()
-        recommendations = generate_recommendations(sections_found, used_verbs, weak_phrases,
-                                                     has_numbers, word_count, keyword_score,
-                                                     top_career=top_career_name)
-        before_after = generate_before_after(weak_phrases)
-
-        log_usage(visitor_name, overall, quality, keyword_score, word_count, top_career_name)
-        log_activity("analysis_completed", {"file_name": uploaded_file.name, "file_size_bytes": uploaded_file.size, "word_count": word_count, "ats_score": overall, "resume_quality": quality, "top_career": top_career_name or "N/A", "skills_detected": len(skill_analysis.get("skills", [])), "ai_skills_inferred": len(ai_inferred_skills), "certifications_detected": len(certifications)}, user=visitor_name.strip())
-
-        # ---------------------------
-        # EXECUTIVE SUMMARY
-        # ---------------------------
-        st.markdown("---")
+    with tab1:
         m1, m2, m3, m4 = st.columns(4)
-        metrics = [
-            (m1, "🎯", f"{overall}/100", "ATS Score"),
-            (m2, "🔑", f"{keyword_score}%" if keyword_score is not None else "—", "Keyword Match"),
-            (m3, "✨", f"{quality}%", "Resume Quality"),
-            (m4, "📝", f"{word_count}", "Word Count"),
-        ]
-        for col, icon, value, label in metrics:
-            with col:
-                st.markdown(f"""
-                <div class="metric-card">
-                    <div class="metric-icon">{icon}</div>
-                    <div class="metric-value">{value}</div>
-                    <div class="metric-label">{label}</div>
-                </div>
-                """, unsafe_allow_html=True)
+        for col, icon, val, lbl in [
+            (m1, "🎯", f"{d['overall']}/100", "ATS Score"),
+            (m2, "🔑", f"{d['keyword_score']}%" if d['keyword_score'] is not None else "—", "Keyword Match"),
+            (m3, "✨", f"{d['quality']}%", "Resume Quality"),
+            (m4, "📝", f"{d['word_count']}", "Word Count"),
+        ]:
+            col.markdown(f'<div class="metric-card"><div class="metric-icon">{icon}</div><div class="metric-value">{val}</div><div class="metric-label">{lbl}</div></div>', unsafe_allow_html=True)
 
-        # ---------------------------
-        # ATS GAUGE + BREAKDOWN
-        # ---------------------------
-        st.markdown('<div class="card">', unsafe_allow_html=True)
-        st.markdown('<div class="card-title">ATS Compatibility</div>', unsafe_allow_html=True)
-        gcol1, gcol2 = st.columns([1, 1.3])
-        with gcol1:
-            st.plotly_chart(make_gauge(overall), use_container_width=True)
-            status = "Excellent" if overall >= 80 else ("Good" if overall >= 60 else "Needs Improvement")
-            st.markdown(f"<p style='text-align:center; color:{score_color(overall)}; font-weight:700; font-size:16px;'>{status}</p>", unsafe_allow_html=True)
-        with gcol2:
-            st.markdown("**Score Breakdown**")
-            st.plotly_chart(make_breakdown_chart(sections_found, used_verbs, has_numbers, word_count, keyword_score), use_container_width=True)
-        st.markdown('</div>', unsafe_allow_html=True)
+        g1, g2 = st.columns([1, 1.3])
+        with g1:
+            st.plotly_chart(make_gauge(d["overall"]), use_container_width=True)
+        with g2:
+            st.plotly_chart(make_breakdown_chart(d["sections_found"], d["used_verbs"], d["has_numbers"], d["word_count"], d["keyword_score"]), use_container_width=True)
 
-        # ---------------------------
-        # RESUME HEALTH
-        # ---------------------------
-        st.markdown('<div class="card">', unsafe_allow_html=True)
-        st.markdown('<div class="card-title">📋 Resume Health</div>', unsafe_allow_html=True)
-        hcols = st.columns(4)
-        for i, (section, present) in enumerate(sections_found.items()):
-            with hcols[i % 4]:
-                cls = "status-yes" if present else "status-no"
-                icon = "✅" if present else "⚠️"
-                st.markdown(f"<div class='status-badge {cls}'>{icon} {section}</div>", unsafe_allow_html=True)
-        st.markdown('</div>', unsafe_allow_html=True)
+        st.subheader("🧠 Detected Skills")
+        st.markdown("".join(f"<span class='pill pill-blue'>{html.escape(s)}</span>" for s in d["skill_analysis"]["skills"]), unsafe_allow_html=True)
 
-        # ---------------------------
-        # CONTACT INFO ANALYSIS
-        # ---------------------------
-        st.markdown('<div class="card">', unsafe_allow_html=True)
-        st.markdown('<div class="card-title">📇 Contact Information</div>', unsafe_allow_html=True)
-        contact_cols = st.columns(4)
-        contact_items = [
-            ("📧 Email", contact_info["emails"]),
-            ("📱 Phone", contact_info["phones"]),
-            ("💼 LinkedIn", contact_info["linkedin"]),
-            ("🐙 GitHub", contact_info["github"]),
-        ]
-        for col, (label, values) in zip(contact_cols, contact_items):
-            with col:
-                if values:
-                    st.markdown(f"**{label}**")
-                    for value in values:
-                        st.write(value)
-                else:
-                    st.caption(f"{label}: not detected")
-        st.markdown('</div>', unsafe_allow_html=True)
+        st.subheader("🚀 Best Career Matches")
+        for i, m in enumerate(d["career_matches"]):
+            st.markdown(f"**{i+1}. {m['category']} — {m['score']}% match**")
+            st.markdown("".join(f"<span class='pill pill-good'>{html.escape(t)}</span>" for t in m["job_titles"]), unsafe_allow_html=True)
 
-        # ---------------------------
-        # SKILLS ANALYSIS
-        # ---------------------------
-        st.markdown('<div class="card">', unsafe_allow_html=True)
-        st.markdown('<div class="card-title">🧠 Skills Analysis</div>', unsafe_allow_html=True)
-        if skill_analysis["skills"]:
-            st.write(
-                f"**{skill_analysis['count']} skill(s) detected from your resume:**"
-            )
-            skill_pills = "".join(
-                f"<span class='pill pill-blue'>{html.escape(skill)}</span>"
-                for skill in skill_analysis["skills"]
-            )
-            st.markdown(skill_pills, unsafe_allow_html=True)
-            if skill_analysis["section_lines"]:
-                with st.expander("What the PDF extractor read from your Skills section"):
-                    st.code("\n".join(skill_analysis["section_lines"]))
-        elif skill_analysis["has_skill_section"]:
-            st.warning(
-                "A Skills/Proficiency section was found, but no known skills "
-                "could be matched. The PDF may use an unusual skill name, "
-                "image-based text, or a formatting pattern not yet recognized."
-            )
-            if skill_analysis["section_lines"]:
-                with st.expander("Show extracted Skills section"):
-                    st.code("\n".join(skill_analysis["section_lines"]))
-        else:
-            st.warning(
-                "No Skills section was detected. The analyzer will still scan the entire CV "
-                "and can infer skills from project/experience language."
-            )
-
-        if ai_inferred_skills:
-            st.markdown("**🤖 AI-inferred skills (semantic evidence)**")
-            st.caption("These are inferred from the meaning of your CV, not just exact keyword matches.")
-            inferred_pills = "".join(
-                f"<span class='pill pill-good'>{html.escape(x['skill'])} · {x['confidence']}%</span>"
-                for x in ai_inferred_skills
-            )
-            st.markdown(inferred_pills, unsafe_allow_html=True)
-        elif ai_status:
-            st.caption(ai_status)
-        st.markdown('</div>', unsafe_allow_html=True)
-
-        with st.expander("🔎 PDF extraction check"):
-            st.caption(
-                "If a skill appears in your PDF but not above, check this text. "
-                "If the skill is missing here, the PDF is likely image-based or "
-                "uses a layout that does not contain selectable text."
-            )
-            st.text_area(
-                "Extracted resume text",
-                text,
-                height=220,
-                key="extracted_resume_text",
-            )
-
-        # ---------------------------
-        # CERTIFICATIONS
-        # ---------------------------
-        st.markdown('<div class="card">', unsafe_allow_html=True)
-        st.markdown('<div class="card-title">🏆 Certifications</div>', unsafe_allow_html=True)
-        if certifications:
-            st.write(f"**{len(certifications)} certification(s) detected:**")
-            # Certifications are raw lines extracted from the uploaded PDF —
-            # untrusted user content — so they MUST be HTML-escaped before
-            # being inserted into markup, otherwise a crafted resume could
-            # inject a script/HTML payload (stored XSS).
-            pills = "".join([f"<span class='pill pill-blue'>{html.escape(c)}</span>" for c in certifications])
-            st.markdown(pills, unsafe_allow_html=True)
-        else:
-            st.info("No certifications detected. Relevant certifications can strengthen some resumes, but they aren't required.")
-        st.markdown('</div>', unsafe_allow_html=True)
-
-        # ---------------------------
-        # JOB MATCH ANALYSIS
-        # ---------------------------
-        if keyword_score is not None:
-            st.markdown('<div class="card">', unsafe_allow_html=True)
-            st.markdown('<div class="card-title">🎯 Job Match Analysis</div>', unsafe_allow_html=True)
-            st.markdown(f"<h2 style='color:{score_color(keyword_score)}; margin-top:0;'>{keyword_score}% Match</h2>", unsafe_allow_html=True)
-            st.progress(keyword_score / 100)
-            st.caption(match_explanation(keyword_score))
-            jcol1, jcol2 = st.columns(2)
-            with jcol1:
-                st.write(f"**Matched Keywords ({len(matched_kw)})**")
-                if matched_kw:
-                    st.markdown("".join([f"<span class='pill pill-good'>{html.escape(k)}</span>" for k in matched_kw[:25]]), unsafe_allow_html=True)
-            with jcol2:
-                st.write(f"**Missing Keywords ({len(missing_kw)})**")
-                if missing_kw:
-                    st.markdown("".join([f"<span class='pill pill-warn'>{html.escape(k)}</span>" for k in missing_kw[:25]]), unsafe_allow_html=True)
-            st.markdown('</div>', unsafe_allow_html=True)
-
-        # ---------------------------
-        # WRITING QUALITY
-        # ---------------------------
-        st.markdown('<div class="card">', unsafe_allow_html=True)
-        st.markdown('<div class="card-title">✍️ Writing Quality</div>', unsafe_allow_html=True)
-        wcol1, wcol2 = st.columns(2)
-        with wcol1:
-            st.write(f"**Action verbs detected ({len(used_verbs)})**")
-            if used_verbs:
-                st.markdown("".join([f"<span class='pill pill-good'>{v}</span>" for v in sorted(used_verbs)]), unsafe_allow_html=True)
-            else:
-                st.info("None detected — start bullet points with strong verbs like *built, led, improved*.")
-        with wcol2:
-            st.write("**Quantifiable results**")
-            if has_numbers:
-                st.markdown("<span class='pill pill-good'>✅ Found in resume</span>", unsafe_allow_html=True)
-            else:
-                st.markdown("<span class='pill pill-bad'>❌ Not found</span>", unsafe_allow_html=True)
-        if weak_phrases:
-            st.write(f"**Weak phrases detected ({len(weak_phrases)})**")
-            st.markdown("".join([f"<span class='pill pill-bad'>{p}</span>" for p in weak_phrases]), unsafe_allow_html=True)
-        st.markdown('</div>', unsafe_allow_html=True)
-
-        # ---------------------------
-        # SMART RECOMMENDATIONS
-        # ---------------------------
-        st.markdown('<div class="card">', unsafe_allow_html=True)
-        st.markdown('<div class="card-title">💡 Smart Recommendations</div>', unsafe_allow_html=True)
-        st.caption("Rule-based suggestions generated from your resume analysis.")
-        if recommendations:
-            for r in recommendations:
-                p = r["priority"]
-                cls = "rec-high" if p == "High" else ("rec-medium" if p == "Medium" else "rec-suggestion")
-                tagcls = "rec-tag-high" if p == "High" else ("rec-tag-medium" if p == "Medium" else "rec-tag-suggestion")
-                icon = "🔴" if p == "High" else ("🟡" if p == "Medium" else "🔵")
-                st.markdown(f"""
-                <div class="rec-card {cls}">
-                    <span class="rec-tag {tagcls}">{icon} {p} Priority</span>
-                    {r['text']}
-                </div>
-                """, unsafe_allow_html=True)
-        else:
-            st.success("Your resume looks strong across all checks!")
-        st.markdown('</div>', unsafe_allow_html=True)
-
-        # ---------------------------
-        # RESUME IMPROVEMENT (BEFORE/AFTER)
-        # ---------------------------
-        if before_after:
-            st.markdown('<div class="card">', unsafe_allow_html=True)
-            st.markdown('<div class="card-title">✨ Resume Improvement Examples</div>', unsafe_allow_html=True)
-            st.caption("Generic rewrite templates based on weak phrases found in your resume. Fill in the brackets with your real numbers/details.")
-            for before, after in before_after:
-                st.markdown(f"<div class='ba-box ba-before'><b>Before:</b> {before}</div>", unsafe_allow_html=True)
-                st.markdown(f"<div class='ba-box ba-after'><b>Suggested:</b> {after}</div>", unsafe_allow_html=True)
-            st.markdown('</div>', unsafe_allow_html=True)
-
-        # ---------------------------
-        # CAREER MATCHES
-        # ---------------------------
-        st.markdown('<div class="card">', unsafe_allow_html=True)
-        st.markdown('<div class="card-title">🚀 Best Career Matches</div>', unsafe_allow_html=True)
-        if career_matches:
-            medals = ["🥇", "🥈", "🥉"]
-            for i, match in enumerate(career_matches):
-                medal = medals[i] if i < len(medals) else "•"
-                st.markdown(f"""
-                <div class="career-card">
-                    <div style="font-size:17px; font-weight:700; margin-bottom:8px;">{medal} {match['category']} — {match['score']}% match</div>
-                </div>
-                """, unsafe_allow_html=True)
-                st.write("**Matching skills:**")
-                st.markdown("".join([f"<span class='pill pill-blue'>{k}</span>" for k in match["matched_keywords"]]), unsafe_allow_html=True)
-                st.write("**Suggested job titles:**")
-                st.markdown("".join([f"<span class='pill pill-good'>{t}</span>" for t in match["job_titles"]]), unsafe_allow_html=True)
-                st.write("**Recommended platforms:**")
-                primary_title = match["job_titles"][0]
-                for platform_name, note in match["platforms"]:
-                    url = build_search_url(platform_name, primary_title)
-                    link = f' — <a class="nav-loading-link" href="{url}" target="_blank" rel="noopener noreferrer" style="color:{LIGHT_BLUE}; font-weight:700;">🔗 Search on {platform_name}</a>' if url else ""
-                    st.markdown(f"<div class='ba-box' style='background:{CARD_BG_2}; border:1px solid {BORDER};'>🌐 <b>{platform_name}</b> — {note}{link}</div>", unsafe_allow_html=True)
-                st.markdown("<br>", unsafe_allow_html=True)
-        else:
-            st.info("No confident career match could be established from the readable evidence in this CV. The analyzer still checked explicit skills, AI-inferred skills, projects, experience, and role semantics. Try a text-based/OCR PDF if important content was not extracted.")
-        st.markdown('</div>', unsafe_allow_html=True)
-
-        # ---------------------------
-        # LIVE REMOTE JOBS
-        # ---------------------------
-        st.markdown('<div class="card">', unsafe_allow_html=True)
-        st.markdown('<div class="card-title">🌍 Live Remote Opportunities</div>', unsafe_allow_html=True)
-        st.caption("Real, currently-open remote jobs matched to your top skill category (via RemoteOK).")
-        with st.spinner("Fetching live listings..."):
-            all_jobs = fetch_remoteok_jobs()
-
-        if not all_jobs:
-            st.info("Live listings are temporarily unavailable. Check your internet connection or try again shortly.")
-        elif career_matches:
-            live_jobs = []
-            # First use role-specific evidence from the top career matches.
-            for match in career_matches[:3]:
-                live_jobs = filter_jobs_by_keywords(all_jobs, match["matched_keywords"], limit=6, min_matches=1)
-                if live_jobs:
-                    break
-            # Then use the user's actual detected/inferred skills. This is
-            # important because RemoteOK may not use the same role label as us.
-            if not live_jobs:
-                job_skill_terms = list(dict.fromkeys(skill_analysis["skills"] + [x["skill"] for x in ai_inferred_skills]))
-                live_jobs = filter_jobs_by_keywords(all_jobs, job_skill_terms, limit=6, min_matches=1)
-
-            if not live_jobs:
-                st.info("No relevant live jobs found right now. The career match above is still based on your resume; RemoteOK may simply have no matching live listing at this moment.")
-            else:
-                for job in live_jobs:
-                    # This data comes from a third-party API (RemoteOK) —
-                    # untrusted external content. Every field must be
-                    # HTML-escaped before insertion, and the URL must be
-                    # scheme-validated, or a malicious/compromised listing
-                    # could inject a script into every visitor's browser.
-                    position = html.escape(job.get("position", "Untitled Role"))
-                    company = html.escape(job.get("company", "Unknown Company"))
-                    location = html.escape(job.get("location", "Remote"))
-                    raw_url = job.get("url", "#")
-                    url = raw_url if isinstance(raw_url, str) and raw_url.startswith(("http://", "https://")) else "#"
-                    tags = job.get("tags", []) or []
-                    tag_pills = "".join([f"<span class='pill pill-neutral'>{html.escape(str(t))}</span>" for t in tags[:6]])
-                    st.markdown(f"""
-                    <div class="job-card">
-                        <div class="job-title">{position}</div>
-                        <div class="job-company">{company} • {location}</div>
-                        {tag_pills}<br>
-                        <a class="job-apply nav-loading-link" href="{url}" target="_blank" rel="noopener noreferrer">View & Apply →</a>
-                    </div>
-                    """, unsafe_allow_html=True)
-        else:
-            # Even if the role classifier has no result, don't tell the user
-            # that live jobs are impossible. Try the detected skill profile.
-            fallback_skill_terms = list(dict.fromkeys(skill_analysis["skills"] + [x["skill"] for x in ai_inferred_skills]))
-            live_jobs = filter_jobs_by_keywords(all_jobs, fallback_skill_terms, limit=6, min_matches=1) if fallback_skill_terms else []
-            if live_jobs:
-                for job in live_jobs:
-                    position = html.escape(job.get("position", "Untitled Role"))
-                    company = html.escape(job.get("company", "Unknown Company"))
-                    location = html.escape(job.get("location", "Remote"))
-                    raw_url = job.get("url", "#")
-                    url = raw_url if isinstance(raw_url, str) and raw_url.startswith(("http://", "https://")) else "#"
-                    tags = job.get("tags", []) or []
-                    tag_pills = "".join([f"<span class='pill pill-neutral'>{html.escape(str(t))}</span>" for t in tags[:6]])
-                    st.markdown(f"""<div class='job-card'><div class='job-title'>{position}</div><div class='job-company'>{company} • {location}</div>{tag_pills}<br><a class='job-apply nav-loading-link' href='{url}' target='_blank' rel='noopener noreferrer'>View & Apply →</a></div>""", unsafe_allow_html=True)
-            else:
-                st.info("No live listing matched the detected skills right now. Try again later; live availability changes continuously.")
-        st.markdown('</div>', unsafe_allow_html=True)
-
-        # ---------------------------
-        # DOWNLOAD REPORT
-        # ---------------------------
         report_html = generate_report_html(
-            visitor_name, overall, quality, keyword_score, word_count, sections_found,
-            used_verbs, weak_phrases, has_numbers, matched_kw, missing_kw,
-            certifications, recommendations, career_matches
+            d["visitor_name"], d["overall"], d["quality"], d["keyword_score"], d["word_count"],
+            d["sections_found"], d["used_verbs"], d["weak_phrases"], d["has_numbers"],
+            d["matched_kw"], d["missing_kw"], d["certifications"], d["recommendations"], d["career_matches"]
         )
-        st.download_button(
-            "📥 Download Analysis Report",
-            data=report_html,
-            file_name="resume_analysis_report.html",
-            mime="text/html",
-        )
+        st.download_button("📥 Download Analysis Report", data=report_html, file_name="resume_analysis_report.html", mime="text/html")
 
-# ---------------------------
-# FOOTER
-# ---------------------------
-st.markdown(f"""
-<div class="footer-box">
-    AI Resume Analyzer • Developed by <b>Aroon Kumar Maheshwari</b><br>
-    Built with Python • Streamlit • Plotly • PyPDF2
-</div>
-""", unsafe_allow_html=True)
+    with tab2:
+        st.subheader("✨ Gemini AI Resume Rewriter & Cover Letter")
+        st.caption(f"Tailored for: **{d['top_career_name']}**")
+        if st.button("🚀 Generate ATS Bullets & Cover Letter", key="btn_ai_rewrite"):
+            with st.spinner("Generating ATS bullets & cover letter..."):
+                st.session_state.ai_rewrite_output = generate_ai_rewrite_and_cover_letter(d["text"], d["job_description"], d["top_career_name"])
+        if st.session_state.ai_rewrite_output:
+            st.markdown(st.session_state.ai_rewrite_output)
+
+    with tab3:
+        st.subheader("🎯 Personalized AI Mock Interview")
+        st.caption(f"Role: **{d['top_career_name']}**")
+        if st.button("🧠 Generate 5 Interview Questions", key="btn_gen_questions"):
+            with st.spinner("Creating custom questions from your CV..."):
+                st.session_state.mock_questions = generate_interview_questions(d["text"], d["top_career_name"])
+                st.session_state.mock_evaluation = None
+        if st.session_state.mock_questions:
+            st.markdown(st.session_state.mock_questions)
+            ans = st.text_area("✍️ Write your answer below:", height=120, key="mock_answer_input")
+            if st.button("✅ Evaluate My Answer", key="btn_eval_answer") and ans.strip():
+                with st.spinner("Evaluating..."):
+                    st.session_state.mock_evaluation = evaluate_interview_answer(st.session_state.mock_questions, ans, d["top_career_name"])
+            if st.session_state.mock_evaluation:
+                st.markdown(st.session_state.mock_evaluation)
+
+st.markdown('<div class="footer-box">AI Resume Analyzer • Developed by <b>Aroon Kumar Maheshwari</b> • Python • Streamlit • Gemini AI</div>', unsafe_allow_html=True)

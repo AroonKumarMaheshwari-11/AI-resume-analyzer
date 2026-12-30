@@ -6,3 +6,5 @@ requests
 sentence-transformers
 pandas
 python-docx
+
+google-genai
