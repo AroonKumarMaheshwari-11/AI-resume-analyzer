@@ -24,7 +24,7 @@
 ## 🚀 Run Locally
 
 ```bash
-git clone https://github.com
+git clone https://github.com/AroonKumarMaheshwari-11/AI-resume-analyzer.git
 cd AI-resume-analyzer
 pip install -r requirements.txt
 streamlit run app.py
@@ -35,4 +35,5 @@ Add your `GEMINI_API_KEY` in `.streamlit/secrets.toml` before running locally.
 ## 👤 Developer
 
 **Aroon Kumar Maheshwari** — 2nd Year IT Student | AI/ML & Python Developer  
-[GitHub](https://github.com) • [LinkedIn](https://linkedin.com)
+[GitHub](https://github.com/AroonKumarMaheshwari-11) • [LinkedIn](https://linkedin.com)
+
