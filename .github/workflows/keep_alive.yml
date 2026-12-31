@@ -24,10 +24,11 @@ jobs:
           with sync_playwright() as p:
               browser = p.chromium.launch()
               page = browser.new_page()
-              page.goto("https://streamlit.app", wait_until="networkidle", timeout=60000)
+              page.goto("https://ai-resume-analyzer-6fyqzmczo7xbmn2afrmzkg.streamlit.app", wait_until="networkidle", timeout=60000)
               page.wait_for_timeout(10000)
               if page.locator("text=Yes, get this app back up!").is_visible():
                   page.locator("text=Yes, get this app back up!").click()
                   page.wait_for_timeout(20000)
               browser.close()
           '
+

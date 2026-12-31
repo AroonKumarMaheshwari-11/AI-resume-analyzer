@@ -4,7 +4,7 @@
 
 ![Dashboard Preview](assets/dashboard_preview.png)
 
-🔗 **Live App:** https://streamlit.app
+🔗 **Live App:** https://ai-resume-analyzer-6fyqzmczo7xbmn2afrmzkg.streamlit.app
 
 ## ✨ Key Features
 
@@ -36,4 +36,5 @@ Add your `GEMINI_API_KEY` in `.streamlit/secrets.toml` before running locally.
 
 **Aroon Kumar Maheshwari** — 2nd Year IT Student | AI/ML & Python Developer  
 [GitHub](https://github.com/AroonKumarMaheshwari-11) • [LinkedIn](https://linkedin.com)
+
 
